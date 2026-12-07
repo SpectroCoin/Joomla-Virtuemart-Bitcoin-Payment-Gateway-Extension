@@ -134,11 +134,12 @@ class plgVmPaymentSpectrocoin extends plgVmPaymentBaseSpectrocoin
                 if (! $cb) {
                     throw new InvalidArgumentException('Invalid form callback payload');
                 }
-                // Take the order id from the signed payload, not from the request.
+                // The order is located from the signed payload to find its
+                // payment method; its state is read back from the API below.
                 $orderId   = (int) explode('-', (string) $cb->getOrderId(), 2)[0];
-                $rawStatus = $cb->getStatus();
-                $receiveAmount   = $cb->getReceiveAmount();
-                $receiveCurrency = $cb->getReceiveCurrency();
+                $rawStatus = null;
+                $receiveAmount   = null;
+                $receiveCurrency = null;
                 if (! $orderId) {
                     throw new InvalidArgumentException('Missing orderId in POST');
                 }
@@ -158,6 +159,23 @@ class plgVmPaymentSpectrocoin extends plgVmPaymentBaseSpectrocoin
             }
             if (! $this->selectedThisElement($method->payment_element)) {
                 throw new InvalidArgumentException("SpectroCoin plugin not active for this order");
+            }
+
+            if ($cb instanceof OldOrderCallback) {
+                // Like the JSON callback, this is a notification: the order is
+                // read back from the project of the order's payment method and
+                // acted on as the API reports it.
+                $orders = self::getSCClientByMethod($method)->findOrdersByOrderId((string) $cb->getOrderId());
+                if (! is_array($orders)) {
+                    throw new Exception('Order lookup failed: ' . $orders->getMessage());
+                }
+                $remoteData = $cb->selectOwnOrder($orders, (string) $method->project_id);
+                if ($remoteData === null || empty($remoteData['status'])) {
+                    throw new InvalidArgumentException("Order #{$orderId} not found in this project");
+                }
+                $rawStatus = $remoteData['status'];
+                $receiveAmount   = $remoteData['receiveAmount'] ?? null;
+                $receiveCurrency = $remoteData['receiveCurrencyCode'] ?? null;
             }
 
             // The order was created with receiveAmount / receiveCurrencyCode taken
